@@ -1,0 +1,188 @@
+--// SERVICES
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+
+-- SETTINGS
+local spinEnabled = false
+local guardToggle = false
+local guardHolding = false
+local dribbleEnabled = false
+
+local spinSpeed = 150 -- (1–300 adjustable)
+local dribbleSpeed = 52 -- FIXED
+
+-- GUARD SETTINGS
+local GUARD_DISTANCE = 2
+local FOLLOW_SPEED = 20
+local PREDICTION = 0.15
+
+--// GUI
+local gui = Instance.new("ScreenGui", player:WaitForChild("PlayerGui"))
+
+local frame = Instance.new("Frame", gui)
+frame.Name = "Basketball Menu"
+frame.Size = UDim2.new(0,260,0,240)
+frame.Position = UDim2.new(0,20,0.5,-120)
+frame.BackgroundColor3 = Color3.fromRGB(25,25,25)
+frame.Active = true
+frame.Draggable = true
+
+-- TITLE
+local title = Instance.new("TextLabel", frame)
+title.Size = UDim2.new(1,0,0,30)
+title.Text = "Basketball Menu"
+title.TextColor3 = Color3.new(1,1,1)
+title.BackgroundTransparency = 1
+
+-- BUTTON CREATOR
+local function makeButton(text, y)
+	local btn = Instance.new("TextButton", frame)
+	btn.Size = UDim2.new(1,-20,0,35)
+	btn.Position = UDim2.new(0,10,0,y)
+	btn.Text = text
+	btn.BackgroundColor3 = Color3.fromRGB(60,60,60)
+	btn.TextColor3 = Color3.new(1,1,1)
+	return btn
+end
+
+-- BUTTONS
+local spinBtn = makeButton("Spin: OFF", 40)
+local guardBtn = makeButton("Guard: OFF", 80)
+local dribbleBtn = makeButton("Dribble: OFF", 120)
+
+-- SPIN LABEL
+local spinLabel = Instance.new("TextLabel", frame)
+spinLabel.Size = UDim2.new(1,0,0,20)
+spinLabel.Position = UDim2.new(0,0,0,170)
+spinLabel.Text = "Spin Speed: "..spinSpeed
+spinLabel.TextColor3 = Color3.new(1,1,1)
+spinLabel.BackgroundTransparency = 1
+
+-- SLIDER
+local slider = Instance.new("Frame", frame)
+slider.Size = UDim2.new(1,-20,0,10)
+slider.Position = UDim2.new(0,10,0,195)
+slider.BackgroundColor3 = Color3.fromRGB(80,80,80)
+
+local knob = Instance.new("Frame", slider)
+knob.Size = UDim2.new(0,10,1,0)
+knob.BackgroundColor3 = Color3.new(1,1,1)
+
+-- TOGGLES
+spinBtn.MouseButton1Click:Connect(function()
+	spinEnabled = not spinEnabled
+	spinBtn.Text = "Spin: "..(spinEnabled and "ON" or "OFF")
+end)
+
+guardBtn.MouseButton1Click:Connect(function()
+	guardToggle = not guardToggle
+	guardBtn.Text = "Guard: "..(guardToggle and "ON" or "OFF")
+end)
+
+dribbleBtn.MouseButton1Click:Connect(function()
+	dribbleEnabled = not dribbleEnabled
+	dribbleBtn.Text = "Dribble: "..(dribbleEnabled and "ON" or "OFF")
+end)
+
+-- SLIDER LOGIC
+local dragging = false
+
+slider.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true
+	end
+end)
+
+UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = false
+	end
+end)
+
+UIS.InputChanged:Connect(function(input)
+	if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+		local percent = (input.Position.X - slider.AbsolutePosition.X) / slider.AbsoluteSize.X
+		percent = math.clamp(percent, 0, 1)
+
+		knob.Position = UDim2.new(percent, -5, 0, 0)
+
+		spinSpeed = math.floor(1 + (percent * 299))
+		spinLabel.Text = "Spin Speed: "..spinSpeed
+	end
+end)
+
+-- INPUT (HOLD Q FOR GUARD)
+UIS.InputBegan:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.Q then
+		guardHolding = true
+	end
+end)
+
+UIS.InputEnded:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.Q then
+		guardHolding = false
+	end
+end)
+
+-- GET NEAREST PLAYER
+local function getNearest(root)
+	local closest, dist = nil, math.huge
+
+	for _, plr in pairs(Players:GetPlayers()) do
+		if plr ~= player and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+			local t = plr.Character.HumanoidRootPart
+			local d = (root.Position - t.Position).Magnitude
+			if d < dist then
+				dist = d
+				closest = t
+			end
+		end
+	end
+
+	return closest
+end
+
+-- MAIN LOOP
+RunService.RenderStepped:Connect(function(dt)
+	local char = player.Character
+	if not char then return end
+
+	local root = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum then return end
+
+	-- SPIN
+	if spinEnabled then
+		root.CFrame = root.CFrame * CFrame.Angles(0, math.rad(spinSpeed * dt * 10), 0)
+	end
+
+	-- GUARD
+	if guardToggle or guardHolding then
+		local target = getNearest(root)
+		if target then
+			local predicted = target.Position + (target.AssemblyLinearVelocity * PREDICTION)
+			local dir = (predicted - root.Position)
+
+			local desired = predicted - dir.Unit * GUARD_DISTANCE
+			local newPos = root.Position:Lerp(desired, dt * FOLLOW_SPEED)
+
+			root.CFrame = CFrame.new(newPos, predicted)
+		end
+	end
+
+	-- DRIBBLE ASSIST (FIXED 52)
+	if dribbleEnabled and hum.MoveDirection.Magnitude > 0 then
+		local moveDir = hum.MoveDirection
+		local targetVel = moveDir * dribbleSpeed
+
+		root.AssemblyLinearVelocity = root.AssemblyLinearVelocity:Lerp(
+			Vector3.new(targetVel.X, root.AssemblyLinearVelocity.Y, targetVel.Z),
+			0.4
+		)
+
+		root.CFrame = root.CFrame + (moveDir * 0.1)
+	end
+end)
